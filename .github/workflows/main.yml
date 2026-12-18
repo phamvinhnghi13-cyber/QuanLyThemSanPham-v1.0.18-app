@@ -1,0 +1,145 @@
+name: Build Android APK (v1.0.18)
+
+on:
+  push:
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tải mã nguồn Repository
+        uses: actions/checkout@v4
+
+      - name: Cài đặt Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Cài đặt Java 17 (cho Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Gom tệp ứng dụng vào thư mục www
+        run: |
+          mkdir -p www
+          cp index.html www/
+          [ -f manifest.json ] && cp manifest.json www/ || true
+          [ -f sw.js ] && cp sw.js www/ || true
+          [ -d icons ] && cp -r icons www/ || true
+
+      - name: Khởi tạo Capacitor & dự án Android
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Quản Lý & Thêm Sản Phẩm" "vn.io.linhkienpinthapmuoi.app" --web-dir=www
+          npx cap add android
+          npx cap copy android
+
+      - name: Chuẩn hóa tên App & gắn Icon Sen Tháp Mười
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - << 'EOF'
+          import os, shutil, re
+          from PIL import Image
+
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if os.path.exists(strings_path):
+              with open(strings_path, "r", encoding="utf-8") as f:
+                  xml = f.read()
+              app_name_xml = "Quản Lý &amp; Thêm Sản Phẩm"
+              xml = re.sub(r'(<string name="app_name">).*?(</string>)', rf'\g<1>{app_name_xml}\g<2>', xml)
+              xml = re.sub(r'(<string name="title_activity_main">).*?(</string>)', rf'\g<1>{app_name_xml}\g<2>', xml)
+              with open(strings_path, "w", encoding="utf-8") as f:
+                  f.write(xml)
+
+          src_icon = "icons/ic_launcher_512.png"
+          if not os.path.exists(src_icon):
+              src_icon = "icons/icon-512.png"
+
+          if os.path.exists(src_icon):
+              anydpi = "android/app/src/main/res/mipmap-anydpi-v26"
+              if os.path.exists(anydpi):
+                  shutil.rmtree(anydpi)
+
+              img = Image.open(src_icon).convert("RGBA")
+              sizes = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+              for dpi, sz in sizes.items():
+                  d = f"android/app/src/main/res/mipmap-{dpi}"
+                  os.makedirs(d, exist_ok=True)
+                  resized = img.resize((sz, sz), Image.LANCZOS)
+                  for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
+                      resized.save(os.path.join(d, name), "PNG")
+          EOF
+
+      - name: Giải mã Keystore & cấu hình ký Release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
+
+          python3 - << 'EOF'
+          import os, re
+
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          signing_block = """    signingConfigs {
+        release {
+            storeFile file('release-keystore.jks')
+            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+            keyAlias System.getenv('ANDROID_KEY_ALIAS')
+            keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+        }
+    }
+"""
+          if "signingConfigs" not in src:
+              src = re.sub(r'(buildTypes\s*\{)', signing_block + r'\n    \1', src, count=1)
+
+          if "release {" in src:
+              src = re.sub(
+                  r'(release\s*\{)',
+                  r'\1\n            signingConfig signingConfigs.release',
+                  src,
+                  count=1
+              )
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(src)
+          EOF
+
+      - name: Biên dịch APK Release đã ký
+        env:
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Xmx2048m"
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          if curl -4 -fSL --retry 5 --retry-delay 5 https://services.gradle.org/distributions/gradle-8.2.1-bin.zip -o /tmp/gradle.zip; then
+            unzip -q /tmp/gradle.zip -d /tmp/gradle-dist
+            /tmp/gradle-dist/gradle-8.2.1/bin/gradle assembleRelease --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
+          SIGNED_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$SIGNED_APK"
+          cp "$SIGNED_APK" ../QuanLyThemSanPham-v1.0.18-release.apk
+
+      - name: Xóa Keystore tạm khỏi Runner
+        if: always()
+        run: rm -f android/app/release-keystore.jks
+
+      - name: Xuất APK Release để tải về
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuanLyThemSanPham-v1.0.18-Release-APK
+          path: QuanLyThemSanPham-v1.0.18-release.apk
