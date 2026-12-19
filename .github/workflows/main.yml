@@ -83,38 +83,32 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           test -n "$ANDROID_KEYSTORE_BASE64"
-          echo "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
 
-          python3 - << 'EOF'
-          import os, re
-
-          gradle_path = "android/app/build.gradle"
-          with open(gradle_path, "r", encoding="utf-8") as f:
-              src = f.read()
-
-          signing_block = """    signingConfigs {
-        release {
-            storeFile file('release-keystore.jks')
-            storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
-            keyAlias System.getenv('ANDROID_KEY_ALIAS')
-            keyPassword System.getenv('ANDROID_KEY_PASSWORD')
-        }
-    }
-"""
-          if "signingConfigs" not in src:
-              src = re.sub(r'(buildTypes\s*\{)', signing_block + r'\n    \1', src, count=1)
-
-          if "release {" in src:
-              src = re.sub(
-                  r'(release\s*\{)',
-                  r'\1\n            signingConfig signingConfigs.release',
-                  src,
-                  count=1
-              )
-
-          with open(gradle_path, "w", encoding="utf-8") as f:
-              f.write(src)
-          EOF
+          node -e '
+          const fs = require("fs");
+          const p = "android/app/build.gradle";
+          let src = fs.readFileSync(p, "utf8");
+          const signing = [
+            "    signingConfigs {",
+            "        release {",
+            "            storeFile file(\x27release-keystore.jks\x27)",
+            "            storePassword System.getenv(\x27ANDROID_KEYSTORE_PASSWORD\x27)",
+            "            keyAlias System.getenv(\x27ANDROID_KEY_ALIAS\x27)",
+            "            keyPassword System.getenv(\x27ANDROID_KEY_PASSWORD\x27)",
+            "        }",
+            "    }",
+            ""
+          ].join("\n");
+          if (!src.includes("signingConfigs")) {
+            src = src.replace(/buildTypes\s*\{/, signing + "    buildTypes {");
+          }
+          src = src.replace(
+            /(buildTypes\s*\{[\s\S]*?release\s*\{)/,
+            "$1\n            signingConfig signingConfigs.release"
+          );
+          fs.writeFileSync(p, src, "utf8");
+          '
 
       - name: Biên dịch APK Release đã ký
         env:
