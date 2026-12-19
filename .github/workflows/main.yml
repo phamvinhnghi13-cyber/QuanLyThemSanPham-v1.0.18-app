@@ -74,7 +74,6 @@ jobs:
                   for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
                       resized.save(os.path.join(d, name), "PNG")
           EOF
-
       - name: Giải mã Keystore & cấu hình ký Release
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -82,8 +81,12 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          test -n "$ANDROID_KEYSTORE_BASE64"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Thiếu secret ANDROID_KEYSTORE_BASE64. Hãy thêm đủ 4 secret trong Settings > Secrets and variables > Actions."
+            exit 1
+          fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
+
 
           node -e '
           const fs = require("fs");
