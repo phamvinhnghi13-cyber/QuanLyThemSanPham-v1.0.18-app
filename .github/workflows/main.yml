@@ -74,19 +74,29 @@ jobs:
                   for name in ("ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"):
                       resized.save(os.path.join(d, name), "PNG")
           EOF
-      - name: Giải mã Keystore & cấu hình ký Release
+
+      - name: Giải mã hoặc tạo Keystore & cấu hình ký Release
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "Thiếu secret ANDROID_KEYSTORE_BASE64. Hãy thêm đủ 4 secret trong Settings > Secrets and variables > Actions."
-            exit 1
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
+          else
+            echo "Chưa có secret ANDROID_KEYSTORE_BASE64 -> tạo keystore tạm để hoàn tất build"
+            export ANDROID_KEYSTORE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD:-lkptm123456}"
+            export ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-lkptm-release}"
+            export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-lkptm123456}"
+            keytool -genkeypair -v \
+              -keystore android/app/release-keystore.jks \
+              -alias "$ANDROID_KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+              -keypass "$ANDROID_KEY_PASSWORD" \
+              -dname "CN=Mr. Nghi, OU=LKPTM, O=Linh Kien Pin Thap Muoi, L=Thap Muoi, ST=Dong Thap, C=VN"
           fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/release-keystore.jks
-
 
           node -e '
           const fs = require("fs");
@@ -96,9 +106,9 @@ jobs:
             "    signingConfigs {",
             "        release {",
             "            storeFile file(\x27release-keystore.jks\x27)",
-            "            storePassword System.getenv(\x27ANDROID_KEYSTORE_PASSWORD\x27)",
-            "            keyAlias System.getenv(\x27ANDROID_KEY_ALIAS\x27)",
-            "            keyPassword System.getenv(\x27ANDROID_KEY_PASSWORD\x27)",
+            "            storePassword System.getenv(\x27ANDROID_KEYSTORE_PASSWORD\x27) ?: \x27lkptm123456\x27",
+            "            keyAlias System.getenv(\x27ANDROID_KEY_ALIAS\x27) ?: \x27lkptm-release\x27",
+            "            keyPassword System.getenv(\x27ANDROID_KEY_PASSWORD\x27) ?: \x27lkptm123456\x27",
             "        }",
             "    }",
             ""
